@@ -92,6 +92,26 @@ $$\\frac{x_1}{\\sqrt{x^2+1}} + \\sum_{i=1}^{n} i$$
         for unsafe in ('onclick', 'onload', '<script', 'javascript:', 'foreignObject', 'background-image', 'tracker.invalid'):
             self.assertNotIn(unsafe, safe)
 
+    def test_ordered_list_start_survives_shared_hugo_and_sanitizer(self):
+        markdown = '5. Fifth item\n6. Sixth item\n\nA paragraph.\n\n7. Seventh item\n8. Eighth item\n'
+        rendered = render_markdown_batch({'lists': markdown}, {})['lists']
+        safe = _sanitize_rendered_html(rendered)
+        for start in (5, 7):
+            with self.subTest(start=start):
+                self.assertIn(f'<ol start="{start}">', rendered)
+                self.assertIn(f'<ol start="{start}">', safe)
+
+    def test_list_start_is_a_tag_specific_validated_integer(self):
+        for value in ('5', '0', '-3', '2147483647', '-2147483648'):
+            with self.subTest(value=value):
+                self.assertIn(f'start="{value}"', _sanitize_rendered_html(
+                    f'<ol start="{value}"><li>Item</li></ol>'))
+        for value in ('', '1.5', '+5', ' 5', '5\n', '5px', '2147483648', '-2147483649', '9' * 100):
+            with self.subTest(value=value):
+                self.assertNotIn('start=', _sanitize_rendered_html(
+                    f'<ol start="{value}"><li>Item</li></ol>'))
+        self.assertNotIn('start=', _sanitize_rendered_html('<ul start="5"><li>Item</li></ul>'))
+
 
 if __name__ == '__main__':
     unittest.main()

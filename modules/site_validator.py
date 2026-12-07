@@ -196,6 +196,7 @@ def _assert_browser_page(page, url: str, timeout_ms: int) -> None:
         raise RuntimeError(f"{url}: KaTeX MathML/HTML visibility is incorrect")
 
     if is_article:
+        _assert_article_lists(page)
         images = page.locator(".article-content img")
         images.evaluate_all(
             """imgs => imgs.forEach(img => {
@@ -254,6 +255,44 @@ def _assert_browser_page(page, url: str, timeout_ms: int) -> None:
 
     if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"):
         raise RuntimeError(f"{url}: page has horizontal overflow")
+
+
+def _assert_article_lists(page) -> dict:
+    """Check rendered markers, not just HTML tags; never return note text."""
+    result = page.locator('.article-content').evaluate(r'''root => {
+      const nodes = selector => [...root.querySelectorAll(selector)]
+        .filter(node => !node.closest('pre, code, svg, .mermaid'));
+      const lists = nodes('ul, ol');
+      const items = nodes('li');
+      const tasks = nodes('input[type="checkbox"]');
+      const failures = [];
+      if (parseFloat(getComputedStyle(root).paddingInlineStart) <= 0)
+        failures.push('article stylesheet missing');
+      for (const [index, item] of items.entries()) {
+        const task = item.matches(':has(> input[type="checkbox"]:first-child), :has(> p:first-child > input[type="checkbox"]:first-child)');
+        const style = getComputedStyle(item);
+        if (style.display !== 'list-item' || (task ? style.listStyleType !== 'none' : style.listStyleType === 'none'))
+          failures.push(`item ${index}: incorrect marker style`);
+        if (!item.closest('details:not([open])') &&
+            (!item.getBoundingClientRect().height || style.visibility === 'hidden'))
+          failures.push(`item ${index}: hidden`);
+      }
+      for (const [index, list] of lists.entries()) {
+        if (parseFloat(getComputedStyle(list).paddingInlineStart) <= 0)
+          failures.push(`list ${index}: missing indentation`);
+      }
+      for (const [index, task] of tasks.entries()) {
+        if (!task.disabled || (!task.closest('details:not([open])') &&
+            (!task.getBoundingClientRect().width || !task.getBoundingClientRect().height)))
+          failures.push(`task ${index}: missing or interactive checkbox`);
+      }
+      return {ul: nodes('ul').length, ol: nodes('ol').length, li: items.length,
+        input: tasks.length, checked: tasks.filter(task => task.checked).length,
+        starts: nodes('ol').map(list => list.start), failures};
+    }''')
+    if result.pop('failures'):
+        raise RuntimeError('Article list rendering check failed')
+    return result
 
 
 class _QuietStaticHandler(http.server.SimpleHTTPRequestHandler):

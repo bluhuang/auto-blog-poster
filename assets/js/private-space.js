@@ -108,6 +108,10 @@
       for (const attribute of [...element.attributes]) {
         if (!attributes.has(attribute.name.toLowerCase())) element.removeAttribute(attribute.name);
       }
+      if (element.hasAttribute("start")) {
+        const value = element.getAttribute("start");
+        if (tag !== "ol" || value.trim() !== value || !/^-?[0-9]{1,10}$/.test(value) || Number(value) < -(2 ** 31) || Number(value) >= 2 ** 31) element.removeAttribute("start");
+      }
       if (element.hasAttribute("fill") && !/^(none|currentcolor|#[0-9a-f]{3,8}|rgba?\([\d.,% ]+\))$/i.test(element.getAttribute("fill").trim())) element.removeAttribute("fill");
       if (element.hasAttribute("style")) {
         const declarations = [...element.style].map(name => [name, element.style.getPropertyValue(name)]);

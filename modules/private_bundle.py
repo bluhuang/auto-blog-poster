@@ -341,6 +341,9 @@ def _sanitize_rendered_html(rendered: str) -> str:
             return name in {"src", "alt", "title", "width", "height", "loading", "decoding"}
         if tag in {"td", "th"}:
             return name in {"align", "colspan", "rowspan"}
+        if tag == "ol" and name == "start":
+            # Match the browser's signed 32-bit HTML ordered-list start value.
+            return bool(re.fullmatch(r"-?[0-9]{1,10}", value)) and -(2**31) <= int(value) < 2**31
         if tag == "input":
             return name in {"checked", "disabled"} or name == "type" and value == "checkbox"
         return False

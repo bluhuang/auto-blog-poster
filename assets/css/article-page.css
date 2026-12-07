@@ -200,9 +200,39 @@ body:has(.article-page-redesign) {
 .article-page-redesign .article-content a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .article-page-redesign .article-content ul,
-.article-page-redesign .article-content ol { margin: 0 0 23px; padding-left: 1.35em; }
+.article-page-redesign .article-content ol {
+  margin: 0 0 23px;
+  padding-inline-start: 1.65em;
+  list-style-position: outside;
+}
+/* Tailwind preflight resets all list markers. Restore them only in article
+   bodies, shared by public pages and the decrypted Private Space reader. */
+.article-page-redesign .article-content ul { list-style-type: disc; }
+.article-page-redesign .article-content ol { list-style-type: decimal; }
+.article-page-redesign .article-content :is(ul, ol) ul { list-style-type: circle; }
+.article-page-redesign .article-content :is(ul, ol) :is(ul, ol) ul { list-style-type: square; }
 .article-page-redesign .article-content li { margin: 7px 0; }
-.article-page-redesign .article-content li::marker { color: var(--article-tertiary); }
+.article-page-redesign .article-content li::marker { color: var(--article-secondary); }
+.article-page-redesign .article-content li > :is(ul, ol) { margin-block: 8px; }
+.article-page-redesign .article-content li > p { margin-bottom: 10px; }
+.article-page-redesign .article-content li > p:last-child { margin-bottom: 0; }
+/* Goldmark emits both tight (li > input) and loose (li > p > input) tasks.
+   Suppress only that item's marker, never the entire list or its children. */
+.article-page-redesign .article-content li:has(> input[type="checkbox"]:first-child),
+.article-page-redesign .article-content li:has(> p:first-child > input[type="checkbox"]:first-child) {
+  list-style-type: none;
+}
+.article-page-redesign .article-content li > input[type="checkbox"]:first-child,
+.article-page-redesign .article-content li > p:first-child > input[type="checkbox"]:first-child {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-block: 0;
+  margin-inline-start: -1.45em;
+  margin-inline-end: .45em;
+  vertical-align: -.08em;
+  accent-color: var(--article-blue);
+}
 
 .article-page-redesign .article-content blockquote {
   margin: 30px 0 34px;

@@ -59,12 +59,12 @@ jobs:
           hugo-version: "0.162.1"
           extended: true
 
-      - name: Run Python regressions
-        run: python -m unittest discover -s tests -p "test_*.py" -v
-
       - name: Install validation browser
         run: playwright install --with-deps chromium
         timeout-minutes: 10
+
+      - name: Run Python regressions
+        run: python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Pre-download Hugo modules
         run: hugo mod graph
