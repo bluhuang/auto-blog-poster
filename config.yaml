@@ -3,7 +3,11 @@ private_space:
   title: Private Space
   source_dirs:
   - coding
-  - Path
+  vault_sources:
+  - path: 0 map-and-personal/🔅thoughts/详细路线
+    folder: 详细路线
+  - path: 0 map-and-personal/🔅thoughts/🟢路线梳理.md
+    folder: 路线梳理
   url: private-space/
   bundle_path: private-space/bundle.json
   password_env: PRIVATE_SPACE_PASSWORD

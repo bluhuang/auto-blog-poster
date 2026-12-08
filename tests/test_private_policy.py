@@ -86,6 +86,31 @@ class PrivatePolicyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     private_dirs(self.config)
 
+    def test_vault_sources_inside_notes_are_excluded_from_public_paths(self):
+        self.config['private_space']['vault_sources'] = [
+            {'path': '2 Notes/AI/secret.md', 'folder': 'Secret'},
+        ]
+        self.assertTrue(is_private('AI/secret.md', self.config))
+        self.assertFalse(is_private('AI/secret-other.md', self.config))
+
+    def test_external_vault_source_metadata_is_removed_from_public_cache(self):
+        self.config['private_space']['source_dirs'] = []
+        self.config['private_space']['vault_sources'] = [
+            {'path': 'personal/routes', 'folder': 'Routes'},
+            {'path': 'personal/overview.md', 'folder': 'Overview'},
+        ]
+        cache = self.write('.file_times.json', json.dumps({
+            'personal/routes/new.md': 'secret', 'personal/overview.md': 'secret',
+            'personal/routes-other/public.md': 'keep',
+        }))
+        original = Path.cwd()
+        try:
+            os.chdir(self.root)
+            clean_public_outputs(self.config)
+        finally:
+            os.chdir(original)
+        self.assertEqual(json.loads(cache.read_text()), {'personal/routes-other/public.md': 'keep'})
+
     def test_cleanup_rejects_symlink_escape(self):
         outside = self.root / 'outside'
         outside.mkdir()

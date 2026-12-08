@@ -104,6 +104,34 @@ class PrivateBundleTests(unittest.TestCase):
         with self.assertRaises(InvalidTag):
             decrypt(envelope)
 
+    def test_vault_directory_updates_are_discovered_without_reference_notes(self):
+        route = self.vault / 'personal' / 'routes'
+        route.mkdir()
+        original = route / '1 First.md'
+        original.write_text('# First\n\nInitial route text.\n')
+        self.config['private_space']['source_dirs'] = ['coding']
+        self.config['private_space']['vault_sources'] = [
+            {'path': 'personal/routes', 'folder': 'Routes'},
+            {'path': 'personal/original.md', 'folder': 'Overview'},
+        ]
+        first = decrypt(self.build())
+        self.assertEqual({f['name'] for f in first['folders']}, {'coding', 'Routes', 'Overview'})
+        original.write_text('# First\n\nUpdated route text.\n')
+        (route / '2 New.md').write_text('# New\n\nNew route text.\n')
+        second = decrypt(self.build())
+        notes = next(f['notes'] for f in second['folders'] if f['name'] == 'Routes')
+        self.assertEqual(len(notes), 2)
+        self.assertIn('Updated route text.', ''.join(n['html'] for n in notes))
+        original.unlink()
+        third = decrypt(self.build())
+        self.assertEqual(len(next(f['notes'] for f in third['folders'] if f['name'] == 'Routes')), 1)
+
+    def test_vault_sources_fail_closed_for_missing_and_escaping_paths(self):
+        for path in ('personal/missing', '../outside', '/absolute'):
+            self.config['private_space']['vault_sources'] = [{'path': path, 'folder': 'Routes'}]
+            with self.subTest(path=path), self.assertRaises(PrivateBundleError):
+                self.build()
+
     def test_reference_uses_current_original_without_copying_markdown(self):
         first = decrypt(self.build())
         self.original.write_text("# New version\n\nUpdated source content.\n")

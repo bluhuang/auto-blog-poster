@@ -98,10 +98,16 @@ def validate_private_space(config):
                 page.locator('[data-private-workspace]').wait_for(state='visible')
                 stage = 'article rendering'
                 assert tree.locator('[data-note-id]').count() > 0
-                tree.locator('summary').first.click()
+                tree.locator('[data-note-id]').first.evaluate('''button => {
+                    for (let parent = button.parentElement; parent; parent = parent.parentElement)
+                        if (parent.localName === 'details') parent.open = true;
+                }''')
                 tree.locator('[data-note-id]').first.click()
+                stage = 'article body'
                 assert page.locator('[data-private-content]').inner_text().strip()
+                stage = 'article math'
                 assert page.locator('[data-private-content] .katex-error').count() == 0
+                stage = 'article title'
                 assert page.locator('.article-title[data-private-note-title]').inner_text().strip()
                 note_ids = tree.locator('[data-note-id]').evaluate_all('(nodes) => nodes.map(node => node.dataset.noteId)')
                 assert set(note_ids) == set(expected_lists)

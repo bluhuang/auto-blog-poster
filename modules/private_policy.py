@@ -16,7 +16,15 @@ def private_dirs(config):
         if path.is_absolute() or not path.parts or any(p in ('.', '..') for p in path.parts):
             raise ValueError('Private Space source directories must be relative note paths')
         result.append(path.as_posix().rstrip('/'))
-    if not result:
+    prefix = config.get('source', {}).get('notes_subdir', '2 Notes').strip('/') + '/'
+    for item in cfg.get('vault_sources', []):
+        value = item['path']
+        path = PurePosixPath(value)
+        if path.is_absolute() or not path.parts or any(part in ('.', '..') for part in path.parts):
+            raise ValueError('Invalid private vault source configuration')
+        if value.startswith(prefix):
+            result.append(value[len(prefix):])
+    if not result and not cfg.get('vault_sources'):
         raise ValueError('Private Space requires source_dirs')
     return tuple(result)
 
@@ -34,15 +42,52 @@ def public_paths(root, config):
 
 
 def _private_cache_key(key, config):
+    if any(key == item['path'] or key.startswith(item['path'].rstrip('/') + '/')
+           for item in config.get('private_space', {}).get('vault_sources', [])):
+        return True
     prefix = config.get('source', {}).get('notes_subdir', '').strip('/')
     value = key[len(prefix) + 1:] if prefix and key.startswith(prefix + '/') else key
     return is_private(value, config)
 
 
+def collect_private_sources(notes_root, vault, config):
+    """Resolve configured sources inside the vault, preserving display groups."""
+    notes_root, vault = Path(notes_root).resolve(), Path(vault).resolve()
+    result = {}
+    private_dirs(config)  # Validate both legacy and vault-relative paths.
+    sources = [(notes_root / value, None) for value in config.get('private_space', {}).get('source_dirs', [])]
+    for item in config.get('private_space', {}).get('vault_sources', []):
+        value = PurePosixPath(item['path'])
+        label = item.get('folder', value.stem)
+        if value.is_absolute() or any(part in ('.', '..') for part in value.parts) or not value.parts or not label:
+            raise ValueError('Invalid private vault source configuration')
+        sources.append((vault / value, label))
+    for source, label in sources:
+        source = source.resolve()
+        if not source.is_relative_to(vault):
+            raise ValueError('Private source escapes vault')
+        if label is not None and not source.exists():
+            raise ValueError('Configured private vault source is missing')
+        candidates = [source] if source.is_file() else source.rglob('*.md')
+        for note in candidates:
+            note = note.resolve()
+            if not note.is_relative_to(vault):
+                raise ValueError('Private source escapes vault')
+            if note.suffix.lower() != '.md':
+                continue
+            folder = note.parent.relative_to(notes_root).as_posix() if label is None else label
+            if label is not None and source.is_dir() and note.parent != source:
+                folder += '/' + note.parent.relative_to(source).as_posix()
+            if note in result and result[note] != folder:
+                raise ValueError('Overlapping private source configuration')
+            result[note] = folder
+    return result
+
+
 def clean_public_outputs(config):
     """Remove previously published private trees and cache entries before any processing."""
     directories = private_dirs(config)
-    if not directories:
+    if not config.get('private_space', {}).get('enabled', False):
         return
     content = Path(config.get('output', {}).get('content_dir', 'content'))
     static = Path(config.get('processing', {}).get('image_handling', {}).get('target_static_dir', 'static'))

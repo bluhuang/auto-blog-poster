@@ -29,6 +29,7 @@ import yaml
 from modules.git_ops import get_attachment_folder
 from modules.private_hugo_renderer import render_markdown_batch, PrivateHugoError
 from modules.structured_content import normalize_math_delimiters
+from modules.private_policy import collect_private_sources
 
 
 class PrivateBundleError(RuntimeError):
@@ -58,7 +59,7 @@ class _Renderer:
         self.notes_root = notes_root.resolve()
         self.vault = vault.resolve()
         self.note_ids = {
-            note.resolve(): _identifier(note.relative_to(notes_root).as_posix())
+            note.resolve(): _identifier(note.relative_to(vault).as_posix())
             for note in private_notes
         }
         self.assets: dict[str, dict[str, str]] = {}
@@ -385,14 +386,11 @@ def build_bundle(notes_root: Path, config: dict) -> None:
     notes_root = Path(notes_root).resolve()
     vault = Path(config.get("_source_repo_dir", notes_root.parent)).resolve()
     _inside(notes_root, vault)
-    source_dirs = [_relative_path(value) for value in settings.get("source_dirs", [])]
-    if not source_dirs:
-        raise PrivateBundleError("Private-space source directories are not configured")
-    private_notes = sorted({
-        _inside(note, notes_root)
-        for folder in source_dirs for note in _inside(notes_root / folder, notes_root).rglob("*.md")
-        if note.is_file()
-    })
+    try:
+        source_groups = collect_private_sources(notes_root, vault, config)
+    except (ValueError, OSError):
+        raise PrivateBundleError("Private source configuration is invalid") from None
+    private_notes = sorted(source_groups)
     renderer = _Renderer(notes_root, vault, private_notes, settings)
     folders: dict[str, list[dict]] = {}
     try:
@@ -412,7 +410,7 @@ def build_bundle(notes_root: Path, config: dict) -> None:
             documents[renderer.note_ids[note]] = _normalize_headings(prepared, title)
         rendered = render_markdown_batch(documents, config)
         for note in private_notes:
-            folder = note.parent.relative_to(notes_root).as_posix()
+            folder = source_groups[note]
             folders.setdefault(folder, []).append({
                 "id": renderer.note_ids[note], "title": titles[renderer.note_ids[note]],
                 "author": config.get("processing", {}).get("default_author", "BluHuang"),
