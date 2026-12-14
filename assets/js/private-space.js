@@ -23,6 +23,8 @@
   const treePanel = root.querySelector("[data-private-tree-panel]");
   const desktopHost = root.querySelector("[data-private-desktop-tree-host]");
   const mobileHost = root.querySelector("[data-private-mobile-tree-host]");
+  const changesPanel = root.querySelector("[data-private-changes-panel]");
+  const changes = root.querySelector("[data-private-changes]");
   const menuButton = document.getElementById("mobileMenuButton");
   const mobileView = matchMedia("(max-width: 820px)");
   document.body.classList.add("library-page-active");
@@ -79,6 +81,8 @@
     assetTypes.clear();
     notes.clear();
     tree.replaceChildren();
+    changes?.replaceChildren();
+    if (changesPanel) changesPanel.hidden = true;
     content.replaceChildren();
     title.textContent = "选择一篇笔记";
     if (folderLabel) folderLabel.textContent = "";
@@ -206,7 +210,7 @@
     const folderLists = new Map();
     for (const folder of payload.folders) {
       const segments = folder.name.split("/").filter(Boolean);
-      if (!segments.length || segments.some(segment => segment === "." || segment === "..")) throw new Error("Invalid folder path");
+      if (segments.some(segment => segment === "." || segment === "..")) throw new Error("Invalid folder path");
       let list = tree;
       for (let index = 0; index < segments.length; index += 1) {
         const folderPath = segments.slice(0, index + 1).join("/");
@@ -232,6 +236,44 @@
         button.addEventListener("click", () => showNote(note.id));
         list.append(button);
       }
+    }
+    if (changes && changesPanel) {
+      const events = Array.isArray(payload.recent_changes) ? payload.recent_changes.slice(0, 20) : [];
+      const preview = Math.min(20, Math.max(1, Number(changesPanel.dataset.preview) || 3));
+      const labels = {added: "新增", modified: "修改", deleted: "删除", renamed: "重命名"};
+      const more = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "展开更多";
+      more.append(summary);
+      events.forEach((event, index) => {
+        if (!labels[event.type] || !/^[a-f0-9]{40,64}$/.test(event.commit) || typeof event.title !== "string") throw new Error("Invalid change record");
+        const item = document.createElement("div");
+        item.className = "private-space-change";
+        const heading = document.createElement(notes.has(event.note_id) ? "button" : "span");
+        heading.className = "private-space-change-title";
+        heading.textContent = event.title;
+        if (heading.localName === "button") {
+          heading.type = "button";
+          const id = event.note_id;
+          heading.dataset.changeNoteId = id;
+          heading.addEventListener("click", () => showNote(id));
+        }
+        const meta = document.createElement("p");
+        const time = document.createElement("time");
+        const date = new Date(event.time);
+        if (Number.isNaN(date.getTime())) throw new Error("Invalid change time");
+        time.dateTime = event.time;
+        time.textContent = date.toLocaleString("zh-CN", {month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hour12:false});
+        meta.append(labels[event.type] + " · ", time, " · " + event.commit.slice(0, 7));
+        const message = document.createElement("p");
+        message.className = "private-space-change-message";
+        message.textContent = event.message;
+        item.append(heading, meta, message);
+        (index < preview ? changes : more).append(item);
+      });
+      if (events.length > preview) changes.append(more);
+      if (!events.length) changes.textContent = "暂无目录内的提交记录";
+      changesPanel.hidden = false;
     }
   }
 

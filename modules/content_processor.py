@@ -402,6 +402,10 @@ def get_files_to_process(
         new_hash = compute_processing_hash(abs_path)
         new_cache[rel_path] = new_hash
         old_hash = old_cache.get(rel_path)
+        # Old one-run bypasses were deliberately marked pending AI. They are
+        # complete publications under the new raw-default policy, not edits.
+        if isinstance(old_hash, str) and old_hash == new_hash + ':without-deepseek':
+            old_hash = new_hash
         if old_hash is None or old_hash != new_hash:
             to_process.append(rel_path)
 
@@ -570,7 +574,8 @@ def process_single_note(
         print(f"  [content] protected {len(protector.items)} structured span(s)")
     deepseek_cache_key = compute_deepseek_cache_key(content_to_send, config)
     cached_response = None
-    if deepseek_cache is not None:
+    bypass_ai = config.get('_without_deepseek', not config.get('processing', {}).get('deepseek_enabled', False))
+    if deepseek_cache is not None and not bypass_ai:
         cache_entry = deepseek_cache.get(rel_path)
         if cache_entry and cache_entry.get("key") == deepseek_cache_key:
             cached_response = cache_entry.get("response", "")
@@ -596,7 +601,7 @@ def process_single_note(
                 "key": deepseek_cache_key,
                 "response": cached_response,
             }
-    if cached_response is None and config.get("_without_deepseek", False):
+    if cached_response is None and bypass_ai:
         cached_response = content_to_send
         config.setdefault("_deepseek_bypassed_paths", set()).add(rel_path)
         print("  DeepSeek bypass: publishing current content without AI editing")
@@ -913,10 +918,6 @@ def process_all_notes(
     for rel_path in public_paths(source_root, config):
         abs_path = os.path.join(source_root, rel_path)
         new_cache[rel_path] = compute_processing_hash(abs_path)
-        if rel_path in config.get("_deepseek_bypassed_paths", set()):
-            # Revisit this note once normal AI processing is available again.
-            # Never treat raw passthrough content as a successful AI response.
-            new_cache[rel_path] += ":without-deepseek"
         mtime = get_local_file_time(config, rel_path)
         if mtime:
             mtimes[rel_path] = mtime
@@ -1074,7 +1075,10 @@ def _generate_file_times_cache(config: dict) -> None:
     if vault and os.path.isdir(vault):
         print(f"Generating .file_times.json from vault: {vault}")
         times: Dict[str, str] = {}
-        for filepath in Path(vault).rglob("*.md"):
+        notes_subdir = config.get('source', {}).get('notes_subdir', '')
+        notes = Path(vault) / notes_subdir
+        for name in public_paths(notes, config):
+            filepath = notes / name
             rel = filepath.relative_to(vault).as_posix()
             try:
                 ts = filepath.stat().st_mtime
@@ -1099,8 +1103,8 @@ def _generate_file_times_cache(config: dict) -> None:
     times: Dict[str, str] = {}
     try:
         result = subprocess.run(
-            ["git", "-C", source_repo_dir, "log",
-             "--name-only", "--format=%ai"],
+            ["git", "-c", "core.quotePath=false", "-C", source_repo_dir, "log",
+             "--name-only", "--format=%ai", '--', notes_subdir or '.'],
             capture_output=True, text=True, timeout=60,
         )
         if result.returncode == 0:
@@ -1127,6 +1131,9 @@ def _generate_file_times_cache(config: dict) -> None:
                         continue
                     else:
                         rel = line
+                    relative_note = rel[len(notes_subdir) + 1:] if notes_subdir else rel
+                    if is_private(relative_note, config):
+                        continue
                     if rel not in times:
                         times[rel] = current_date
         else:

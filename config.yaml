@@ -1,13 +1,15 @@
 private_space:
   enabled: true
   title: Private Space
-  source_dirs:
-  - coding
-  vault_sources:
-  - path: 0 map-and-personal/🔅thoughts/详细路线
-    folder: 详细路线
-  - path: 0 map-and-personal/🔅thoughts/🟢路线梳理.md
-    folder: 路线梳理
+  source_dir: blog-private-space
+  # Isolation only: these retired locations are never collected as content.
+  retired_vault_paths:
+  - 2 Notes/coding
+  - 2 Notes/Path
+  - 0 map-and-personal/🔅thoughts/详细路线
+  - 0 map-and-personal/🔅thoughts/🟢路线梳理.md
+  recent_changes_limit: 20
+  recent_changes_preview: 3
   url: private-space/
   bundle_path: private-space/bundle.json
   password_env: PRIVATE_SPACE_PASSWORD
@@ -29,6 +31,7 @@ output:
   repo: blogs-of-bluhuang
   static_dir: static/
 processing:
+  deepseek_enabled: false
   cache_file: .hash_cache.json
   deepseek_cache_file: .deepseek_cache.json
   deepseek_api:

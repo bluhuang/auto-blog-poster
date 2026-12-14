@@ -3,7 +3,42 @@ import json
 import hashlib
 import re
 import shutil
+import os
 from pathlib import Path, PurePosixPath
+
+
+def shared_root(notes_root, config):
+    value = config.get('private_space', {}).get('source_dir')
+    if not value:
+        return None
+    path = PurePosixPath(value)
+    if path.is_absolute() or not path.parts or any(p.startswith('.') for p in path.parts):
+        raise ValueError('Invalid shared private source configuration')
+    base = Path(notes_root).resolve()
+    source = base / path
+    for parent in (source, *source.parents):
+        if parent == base:
+            break
+        if parent.is_symlink():
+            raise ValueError('Shared private sources cannot be symlinks')
+    source = source.resolve()
+    if not source.is_relative_to(base) or not source.is_dir():
+        raise ValueError('Shared private source is unavailable')
+    return source
+
+
+def check_shared_tree(root):
+    """Reject incomplete cloud downloads, conflict copies and indirect reads."""
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs + files:
+            path = Path(directory) / name
+            if path.is_symlink():
+                raise ValueError('Shared private sources cannot contain symlinks')
+            if name.endswith('.icloud') or getattr(path.stat(), 'st_flags', 0) & 0x40000000:
+                raise ValueError('Shared private content is not fully downloaded')
+            if re.search(r'conflicted copy|conflict copy|同步冲突|冲突副本', name, re.I):
+                raise ValueError('Shared private content contains a sync conflict')
+        dirs[:] = [name for name in dirs if not name.startswith('.')]
 
 
 def private_dirs(config):
@@ -11,12 +46,21 @@ def private_dirs(config):
     if not cfg.get('enabled', False):
         return ()
     result = []
-    for value in cfg.get('source_dirs', []):
+    values = list(cfg.get('source_dirs', []))
+    if cfg.get('source_dir'):
+        values.append(cfg['source_dir'])
+    prefix = config.get('source', {}).get('notes_subdir', '2 Notes').strip('/') + '/'
+    for value in cfg.get('retired_vault_paths', []):
+        path = PurePosixPath(value)
+        if path.is_absolute() or not path.parts or any(p in ('.', '..') for p in path.parts):
+            raise ValueError('Invalid retired private source configuration')
+        if value.startswith(prefix):
+            values.append(value[len(prefix):])
+    for value in values:
         path = PurePosixPath(value)
         if path.is_absolute() or not path.parts or any(p in ('.', '..') for p in path.parts):
             raise ValueError('Private Space source directories must be relative note paths')
         result.append(path.as_posix().rstrip('/'))
-    prefix = config.get('source', {}).get('notes_subdir', '2 Notes').strip('/') + '/'
     for item in cfg.get('vault_sources', []):
         value = item['path']
         path = PurePosixPath(value)
@@ -37,11 +81,24 @@ def is_private(rel_path, config):
 
 def public_paths(root, config):
     root = Path(root)
-    return sorted(p.relative_to(root).as_posix() for p in root.rglob('*.md')
-                  if not is_private(p.relative_to(root).as_posix(), config))
+    result = []
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = [name for name in dirs if not name.startswith('.') and not
+                   is_private((Path(directory) / name).relative_to(root), config)]
+        for name in files:
+            path = Path(directory) / name
+            rel = path.relative_to(root).as_posix()
+            if name.endswith('.md') and not is_private(rel, config):
+                if path.is_symlink():
+                    raise ValueError('Public notes cannot be symlinks')
+                result.append(rel)
+    return sorted(result)
 
 
 def _private_cache_key(key, config):
+    if any(key == value or key.startswith(value.rstrip('/') + '/')
+           for value in config.get('private_space', {}).get('retired_vault_paths', [])):
+        return True
     if any(key == item['path'] or key.startswith(item['path'].rstrip('/') + '/')
            for item in config.get('private_space', {}).get('vault_sources', [])):
         return True
@@ -55,6 +112,16 @@ def collect_private_sources(notes_root, vault, config):
     notes_root, vault = Path(notes_root).resolve(), Path(vault).resolve()
     result = {}
     private_dirs(config)  # Validate both legacy and vault-relative paths.
+    source = shared_root(notes_root, config)
+    if source is not None:
+        check_shared_tree(source)
+        for note in source.rglob('*.md'):
+            relative = note.relative_to(source)
+            if any(part.startswith('.') for part in relative.parts):
+                continue
+            folder = relative.parent.as_posix()
+            result[note] = '' if folder == '.' else folder
+        return result
     sources = [(notes_root / value, None) for value in config.get('private_space', {}).get('source_dirs', [])]
     for item in config.get('private_space', {}).get('vault_sources', []):
         value = PurePosixPath(item['path'])
@@ -91,6 +158,19 @@ def clean_public_outputs(config):
         return
     content = Path(config.get('output', {}).get('content_dir', 'content'))
     static = Path(config.get('processing', {}).get('image_handling', {}).get('target_static_dir', 'static'))
+    inventory = config.get('_private_asset_paths', set())
+    source = config.get('_source_repo_dir')
+    if source and config.get('private_space', {}).get('source_dir'):
+        shared = shared_root(Path(source) / config.get('source', {}).get('notes_subdir', '2 Notes'), config)
+        check_shared_tree(shared)
+        inventory = {p for p in shared.rglob('*') if p.is_file() and
+                     not any(part.startswith('.') for part in p.relative_to(shared).parts)}
+        config['_private_asset_paths'] = inventory
+    hashes = {hashlib.sha256(Path(p).read_bytes()).digest() for p in inventory}
+    if hashes:
+        for file in (static / 'images').rglob('*'):
+            if file.is_file() and hashlib.sha256(file.read_bytes()).digest() in hashes:
+                file.unlink()
     for directory in directories:
         for root in (content, static / 'images'):
             target = root.joinpath(*PurePosixPath(directory).parts)
@@ -144,6 +224,6 @@ def validate_public_output(config):
                       for p in config.get('_private_asset_paths', set())}
     if private_hashes:
         for file in root.rglob('*'):
-            if file.is_file() and file.suffix not in ('.html', '.json', '.xml', '.txt'):
+            if file.is_file():
                 if hashlib.sha256(file.read_bytes()).digest() in private_hashes:
                     raise RuntimeError('Private attachment plaintext detected in public output')

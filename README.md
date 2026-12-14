@@ -1,6 +1,6 @@
 # Auto Blog Poster
 
-自动把 Obsidian 笔记变成可公开阅读的技术博客：识别真实内容变化，通过 AI 脱敏与润色，处理图片、公式、Mermaid 和代码，生成 Hugo 网站，完成浏览器校验后发布到 GitHub Pages。
+自动把 Obsidian 笔记变成技术博客：识别真实内容变化，默认保留原文、可显式开启 AI 润色，处理图片、公式、Mermaid 和代码，生成 Hugo 网站，完成浏览器校验后发布到 GitHub Pages。Private Space 内容独立加密，不进入公开文章处理或 AI 流程。
 
 <p align="center">
   <a href="https://bluhuang.github.io/blogs-of-bluhuang/"><img src="https://img.shields.io/badge/在线博客-查看效果-007AFF?style=for-the-badge&logo=githubpages&logoColor=white" alt="查看在线博客"></a>
@@ -91,7 +91,7 @@ flowchart LR
 2. 源笔记仓库 push 后向自动发布仓库发送 repository_dispatch
 3. 自动发布仓库拉取指定笔记目录，并恢复上一次 processed-cache
 4. 系统比较内容哈希，只处理真正发生变化的笔记
-5. DeepSeek 对变化内容进行脱敏、润色和公开化改写
+5. 变化的公开笔记默认使用原文；只有显式开启时才调用 DeepSeek，未变化的历史文章保留已有正文
 6. 系统转换 Obsidian 图片、附件、公式、Mermaid、代码与目录结构
 7. Hugo 生成首页、博客列表、文章页、导航和搜索索引
 8. Playwright 使用 Chromium 检查桌面端、移动端和明暗模式
@@ -99,7 +99,7 @@ flowchart LR
 10. 本次生成结果和 AI 响应被保存到 processed-cache 分支
 ```
 
-三个仓库分开的意义是：原始私人笔记不会公开，自动化代码可以独立升级，GitHub Pages 仓库只保存适合公开访问的最终产物。
+三个仓库分开的意义是：源笔记与发布代码独立管理，GitHub Pages 保存公开产物和 Private Space 密文。注意：发布范围内的普通笔记默认原文公开，AI 不是安全边界；私密内容必须放入配置的隔离目录。共享目录、引用边界和密码轮换说明见 [Private Space](docs/private-space.md)。
 
 ## 开始使用
 

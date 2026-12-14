@@ -29,7 +29,8 @@ import yaml
 from modules.git_ops import get_attachment_folder
 from modules.private_hugo_renderer import render_markdown_batch, PrivateHugoError
 from modules.structured_content import normalize_math_delimiters
-from modules.private_policy import collect_private_sources
+from modules.private_policy import collect_private_sources, shared_root
+from modules.private_history import recent_changes
 
 
 class PrivateBundleError(RuntimeError):
@@ -58,6 +59,7 @@ class _Renderer:
     def __init__(self, notes_root: Path, vault: Path, private_notes: list[Path], settings: dict):
         self.notes_root = notes_root.resolve()
         self.vault = vault.resolve()
+        self.reference_root = self.vault
         self.note_ids = {
             note.resolve(): _identifier(note.relative_to(vault).as_posix())
             for note in private_notes
@@ -75,7 +77,7 @@ class _Renderer:
         if not target or urlsplit(target).scheme or Path(target).is_absolute():
             raise PrivateBundleError("Invalid private reference")
         raw = Path(target)
-        candidates = [source.parent / raw, self.vault / raw, self.notes_root / raw]
+        candidates = [source.parent / raw, self.reference_root / raw, self.vault / raw, self.notes_root / raw]
         attachment = self.attachment_folder
         if attachment:
             if attachment.startswith("./"):
@@ -90,7 +92,9 @@ class _Renderer:
         safe_candidates = []
         for candidate in candidates:
             try:
-                safe_candidates.append(_inside(candidate, self.vault))
+                safe = _inside(candidate, self.reference_root)
+                if not any(part.startswith('.') for part in safe.relative_to(self.reference_root).parts):
+                    safe_candidates.append(safe)
             except PrivateBundleError:
                 continue
         if not safe_candidates:
@@ -102,7 +106,7 @@ class _Renderer:
                 variants.append(Path(str(candidate) + ".md"))
         for candidate in variants:
             if candidate.is_file():
-                return _inside(candidate, self.vault)
+                return _inside(candidate, self.reference_root)
         # Obsidian permits unambiguous basename links. Explicit paths must
         # resolve exactly, rather than silently choosing a different file.
         if len(raw.parts) == 1:
@@ -110,18 +114,18 @@ class _Renderer:
             if is_note and raw.suffix.lower() != ".md":
                 names.add(raw.name + ".md")
             matches = [
-                path.resolve() for name in names for path in self.vault.rglob(name)
+                path.resolve() for name in names for path in self.reference_root.rglob(name)
                 if path.is_file() and not any(
-                    part in {".git", ".obsidian"}
-                    for part in path.relative_to(self.vault).parts
+                    part.startswith('.')
+                    for part in path.relative_to(self.reference_root).parts
                 )
             ]
             if len(set(matches)) == 1:
-                return _inside(matches[0], self.vault)
+                return _inside(matches[0], self.reference_root)
         raise PrivateBundleError("A private reference could not be resolved uniquely")
 
     def asset(self, path: Path) -> str:
-        path = _inside(path, self.vault)
+        path = _inside(path, self.reference_root)
         max_bytes = int(self.settings.get("max_asset_bytes", 20_000_000))
         if path.stat().st_size > max_bytes:
             raise PrivateBundleError("Private attachment exceeds its configured size limit")
@@ -191,7 +195,7 @@ class _Renderer:
         return self.asset(self.resolve(value, source))
 
     def prepare(self, source: Path, trail: tuple[Path, ...] = ()) -> str:
-        source = _inside(source, self.vault)
+        source = _inside(source, self.reference_root)
         if source in trail or len(trail) >= 32:
             raise PrivateBundleError("A private note reference is cyclic or too deeply nested")
         text = source.read_text(encoding="utf-8")
@@ -392,6 +396,7 @@ def build_bundle(notes_root: Path, config: dict) -> None:
         raise PrivateBundleError("Private source configuration is invalid") from None
     private_notes = sorted(source_groups)
     renderer = _Renderer(notes_root, vault, private_notes, settings)
+    renderer.reference_root = shared_root(notes_root, config) or vault
     folders: dict[str, list[dict]] = {}
     try:
         # Reuse the public article's title/duplicate-H1 policy, not a second
@@ -422,6 +427,8 @@ def build_bundle(notes_root: Path, config: dict) -> None:
         "folders": [{"name": name, "notes": notes} for name, notes in sorted(folders.items())],
         "assets": renderer.assets,
         "renderer": "hugo",
+        "recent_changes": recent_changes(vault, renderer.reference_root, renderer.note_ids, settings)
+            if settings.get("source_dir") else [],
     }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     iterations = int(settings.get("iterations", 600000))
     if iterations < 600000:
@@ -455,5 +462,5 @@ def build_bundle(notes_root: Path, config: dict) -> None:
     )
     # Used by the parent pipeline to verify that private attachments were not
     # accidentally retained in restored public caches. Paths stay in memory.
-    config["_private_asset_paths"] = renderer.asset_paths
+    config.setdefault("_private_asset_paths", set()).update(renderer.asset_paths)
     print("Private Space encrypted successfully.")

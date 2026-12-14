@@ -8,13 +8,17 @@ on:
   workflow_dispatch:
     inputs:
       without_deepseek:
-        description: "Publish uncached notes without AI editing (one run only)"
+        description: "Publish changed notes without AI editing"
+        type: boolean
+        default: true
+      with_deepseek:
+        description: "Explicitly enable AI editing for changed public notes"
         type: boolean
         default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -77,11 +81,14 @@ jobs:
           GH_PAT: ${{ secrets.GH_PAT }}
           PRIVATE_SPACE_PASSWORD: ${{ secrets.PRIVATE_SPACE_PASSWORD }}
           WITHOUT_DEEPSEEK: ${{ inputs.without_deepseek || false }}
+          WITH_DEEPSEEK: ${{ inputs.with_deepseek || false }}
         run: |
           set -o pipefail
           mkdir -p public
           args=()
-          if [[ "$WITHOUT_DEEPSEEK" == "true" ]]; then
+          if [[ "$WITH_DEEPSEEK" == "true" ]]; then
+            args+=(--with-deepseek)
+          elif [[ "$WITHOUT_DEEPSEEK" == "true" ]]; then
             args+=(--without-deepseek)
           fi
           python main.py "${args[@]}" 2>&1 | tee /tmp/auto_blog_output.log
@@ -89,15 +96,21 @@ jobs:
       - name: Count notes (source vs generated)
         shell: bash
         run: |
-          SRC=$(find .temp/source_repo/2\ Notes -name "*.md" 2>/dev/null | wc -l)
-          GEN=$(find content -name "*.md" 2>/dev/null | wc -l)
-          echo "Source notes: $SRC"
-          echo "Generated content files: $GEN"
-          if [ "$SRC" -ne "$GEN" ]; then
-            echo "::warning title=Notes count mismatch::Source has $SRC files, generated has $GEN files"
-          else
-            echo "::notice title=Notes count OK::$SRC source → $GEN generated"
-          fi
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          from modules.private_policy import public_paths, collect_private_sources
+          config = yaml.safe_load(Path('config.yaml').read_text())
+          vault = Path('.temp/source_repo').resolve()
+          notes = vault / config['source']['notes_subdir']
+          public = public_paths(notes, config)
+          private = collect_private_sources(notes, vault, config)
+          content = Path(config['output']['content_dir'])
+          found = sum((content / name).is_file() for name in public)
+          print(f'Public source/generated: {len(public)}/{found}; encrypted private notes: {len(private)}')
+          if found != len(public):
+              raise SystemExit('Missing generated public notes')
+          PY
 
       - name: Upload auto-blog-poster log
         if: failure()

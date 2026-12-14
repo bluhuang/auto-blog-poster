@@ -42,8 +42,10 @@ def _expected_list_metadata(config):
             os.environ[cfg.get('password_env', 'PRIVATE_SPACE_PASSWORD')].encode())
     payload = json.loads(AESGCM(key).decrypt(base64.b64decode(envelope['iv']),
         base64.b64decode(envelope['ciphertext']), None))
-    return {note['id']: _ListMetadata(note['html']).data
-            for folder in payload['folders'] for note in folder['notes']}
+    return ({note['id']: _ListMetadata(note['html']).data
+             for folder in payload['folders'] for note in folder['notes']},
+            [{key: change.get(key) for key in ('note_id', 'type', 'commit')}
+             for change in payload.get('recent_changes', [])])
 
 
 def validate_private_space(config):
@@ -65,7 +67,7 @@ def validate_private_space(config):
     stage = 'starting'
     try:
         stage = 'encrypted list metadata'
-        expected_lists = _expected_list_metadata(config)
+        expected_lists, expected_changes = _expected_list_metadata(config)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             for viewport, color_scheme in (
@@ -87,6 +89,8 @@ def validate_private_space(config):
                 tree = page.locator('[data-private-tree]')
                 assert tree.inner_text() == ''
                 assert not page.locator('[data-private-workspace]').is_visible()
+                assert page.locator('[data-private-changes]').inner_text() == ''
+                assert not page.locator('[data-private-changes-panel]').is_visible()
                 stage = 'wrong password'
                 page.locator('input[type=password]').fill('invalid-private-space-test-password')
                 page.locator('[data-private-submit]').click()
@@ -96,15 +100,26 @@ def validate_private_space(config):
                 page.locator('input[type=password]').fill(os.environ[cfg.get('password_env', 'PRIVATE_SPACE_PASSWORD')])
                 page.locator('[data-private-submit]').click()
                 page.locator('[data-private-workspace]').wait_for(state='visible')
+                stage = 'encrypted change card'
+                assert page.locator('[data-private-changes] .private-space-change').count() == len(expected_changes)
+                assert len(expected_changes) <= 20
+                if viewport['width'] < 821:
+                    assert page.locator('[data-private-changes-panel]').evaluate('(panel) => !!panel.closest("[data-private-mobile-tree-host]")')
+                else:
+                    assert page.locator('[data-private-changes-panel]').evaluate('(panel) => !!panel.closest("[data-private-desktop-tree-host]")')
+                for button in page.locator('[data-change-note-id]').all():
+                    button.evaluate('(button) => button.click()')
+                    assert page.locator('[data-private-note-title]').inner_text().strip()
                 stage = 'article rendering'
-                assert tree.locator('[data-note-id]').count() > 0
-                tree.locator('[data-note-id]').first.evaluate('''button => {
-                    for (let parent = button.parentElement; parent; parent = parent.parentElement)
-                        if (parent.localName === 'details') parent.open = true;
-                }''')
-                tree.locator('[data-note-id]').first.click()
-                stage = 'article body'
-                assert page.locator('[data-private-content]').inner_text().strip()
+                assert tree.locator('[data-note-id]').count() == len(expected_lists)
+                if expected_lists:
+                    tree.locator('[data-note-id]').first.evaluate('''button => {
+                        for (let parent = button.parentElement; parent; parent = parent.parentElement)
+                            if (parent.localName === 'details') parent.open = true;
+                    }''')
+                    tree.locator('[data-note-id]').first.click()
+                    stage = 'article body'
+                    assert page.locator('[data-private-content]').inner_text().strip()
                 stage = 'article math'
                 assert page.locator('[data-private-content] .katex-error').count() == 0
                 stage = 'article title'
@@ -124,6 +139,8 @@ def validate_private_space(config):
                 page.locator('[data-private-lock]').click()
                 assert tree.inner_text() == ''
                 assert page.locator('[data-private-content]').inner_text() == ''
+                assert page.locator('[data-private-changes]').inner_text() == ''
+                assert not page.locator('[data-private-changes-panel]').is_visible()
                 assert page.locator('#article-toc-nav').inner_text() == ''
                 assert page.locator('#article-toc-drawer-nav').inner_text() == ''
                 context.close()

@@ -33,6 +33,10 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build and publish the blog")
     deepseek_mode = parser.add_mutually_exclusive_group()
     deepseek_mode.add_argument(
+        "--with-deepseek", action="store_true",
+        help="Explicitly enable AI editing for changed public notes only.",
+    )
+    deepseek_mode.add_argument(
         "--skip-deepseek",
         "--deepseek-cache-only",
         dest="deepseek_cache_only",
@@ -41,7 +45,7 @@ def _parse_args() -> argparse.Namespace:
     )
     deepseek_mode.add_argument(
         "--without-deepseek", action="store_true",
-        help="Reuse exact cached responses; publish uncached notes without AI editing.",
+        help="Publish changed public notes as raw Markdown without calling AI.",
     )
     parser.add_argument(
         "--no-deploy",
@@ -67,10 +71,16 @@ def main() -> None:
 
     args = _parse_args()
     config = load_config()
+    config["_without_deepseek"] = not config.get("processing", {}).get("deepseek_enabled", False)
+    if args.with_deepseek:
+        config["_without_deepseek"] = False
     if args.without_deepseek:
         config["_without_deepseek"] = True
-        print("DeepSeek mode: bypass API; uncached content is published without AI editing")
+        print("DeepSeek mode: bypass API; changed content is published without AI editing")
+    elif config['_without_deepseek'] and not args.deepseek_cache_only:
+        print('DeepSeek mode: raw incremental publishing (default; API disabled)')
     if args.deepseek_cache_only:
+        config["_without_deepseek"] = False
         config["_deepseek_cache_only"] = True
         print("DeepSeek mode: cache-only (API calls forbidden)")
     if args.only_path:
@@ -86,7 +96,7 @@ def main() -> None:
 
     # ── Step 1: Pull source notes ──────────────────────────────────
     print()
-    local_vault = config.get("processing", {}).get("local_vault_path", "")
+    local_vault = os.getenv('OBSIDIAN_VAULT_PATH') or config.get("processing", {}).get("local_vault_path", "")
     if local_vault and os.path.isdir(local_vault):
         notes_subdir = config.get("source", {}).get("notes_subdir", "")
         vault_notes = os.path.join(local_vault, notes_subdir)
@@ -154,7 +164,7 @@ def main() -> None:
         private_policy.clean_public_outputs(config)
         private_bundle.build_bundle(Path(notes_root), config)
         print(f"DeepSeek API calls: {deepseek_calls}")
-        if args.deepseek_cache_only and deepseek_calls != 0:
+        if (args.deepseek_cache_only or config.get('_without_deepseek')) and deepseek_calls != 0:
             raise AssertionError("DeepSeek API calls must be 0 in cache-only mode")
     except Exception as e:
         print(f"FATAL: Content processing failed: {e}")

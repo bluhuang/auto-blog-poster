@@ -5,11 +5,17 @@
 <div class="library-shell library-recent-redesign private-space" data-private-space data-bundle-url="{{ $private.bundle_path | default "private-space/bundle.json" | relURL }}?v={{ .Params.private_bundle_revision }}">
   <aside class="library-sidebar private-space-sidebar" aria-label="私密笔记目录">
     <div class="library-sidebar-content" data-private-desktop-tree-host>
-      <section class="library-nav-card library-folder-card" data-private-tree-panel>
+      <div data-private-tree-panel>
+      <section class="library-nav-card library-folder-card">
         <p class="library-card-label">{{ $private.title | default "Private Space" }}</p>
         <p class="private-space-nav-locked" data-private-nav-locked>解锁后显示目录</p>
         <nav class="library-folder-tree" data-private-tree></nav>
       </section>
+      <section class="library-nav-card private-space-changes" data-private-changes-panel hidden data-preview="{{ $private.recent_changes_preview | default 3 }}">
+        <p class="library-card-label">最近变更</p>
+        <div data-private-changes></div>
+      </section>
+      </div>
     </div>
   </aside>
   <main class="library-main private-space-main">
